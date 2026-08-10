@@ -200,7 +200,7 @@
 <div id="app">
   <aside>
     <div class="brand">
-      <div class="logo"><div class="dot"></div><div><div class="name">PortCo AI Roadmap</div><div class="sub">Prototype · v0.2</div></div></div>
+      <div class="logo"><div class="dot"></div><div><div class="name">PortCo AI Roadmap</div><div class="sub">Prototype · v0.3</div></div></div>
     </div>
     <nav>
       <div class="section-label">Value Creation</div>
@@ -242,6 +242,13 @@ const DILIGENCE_DIMS = [
   { id: "competitivePosition", label: "Competitive AI Position", sub: "Are competitors moving faster, slower, or not at all" },
 ];
 
+const ALIGNMENT_DIMS = [
+  { id: "leadership", label: "Leadership Alignment", sub: "Is the executive team unified on priorities and the AI agenda" },
+  { id: "changeCapacity", label: "Change Capacity", sub: "Bandwidth and appetite to absorb new ways of working" },
+  { id: "middleBuyIn", label: "Middle-Management Buy-in", sub: "Will the layer that runs the day-to-day carry the change" },
+  { id: "incentives", label: "Incentive Alignment", sub: "Do compensation and goals reward the new behavior" },
+];
+
 const SAMPLE = {
   firm: {
     name: "Blackfin Growth Partners",
@@ -251,6 +258,12 @@ const SAMPLE = {
   },
   portcos: [
     { id: "meridian", name: "Meridian SaaS", sector: "Vertical SaaS (Legal Ops)", revenue: 18.0, ebitda: 3.0, employees: 45, aiMaturity: "Emerging", exitMultiple: 12, notes: "Series B growth-stage SaaS. Strong retention, weak sales productivity. New CRO joined 8 months ago.",
+      alignment: {
+        leadership: { score: 4, notes: "CEO + new CRO aligned on growth priorities; CTO on board with AI roadmap." },
+        changeCapacity: { score: 4, notes: "Young team, tool-native, low change fatigue." },
+        middleBuyIn: { score: 3, notes: "Sales managers wary of AI SDR displacing their teams — needs framing work." },
+        incentives: { score: 3, notes: "Comp plans still reward activity volume, not efficiency. Small redesign needed." },
+      },
       opportunities: [
         { id:"m1", title:"AI SDR & pipeline generation", category:"sales", desc:"Deploy an AI-native SDR layer to 3x outbound volume without adding headcount. Frees existing SDRs to focus on qualified conversations.", ebitdaImpact:0.42, effortWeeks:10, confidence:0.7, timeToImpact:6 },
         { id:"m2", title:"Customer support deflection copilot", category:"support", desc:"Tier-1 ticket deflection via AI agent trained on documentation and past resolutions. Target 40% deflection on ~1,200 monthly tickets.", ebitdaImpact:0.28, effortWeeks:8, confidence:0.8, timeToImpact:5 },
@@ -260,6 +273,12 @@ const SAMPLE = {
       ]
     },
     { id: "coastpath", name: "CoastPath Services", sector: "B2B Field Services", revenue: 42.0, ebitda: 6.0, employees: 180, aiMaturity: "None", exitMultiple: 8, notes: "Roll-up of 4 regional field-service brands. Common ERP still being rolled out. Big opportunity in dispatch and quoting.",
+      alignment: {
+        leadership: { score: 2, notes: "Four legacy owner-operators still act as four companies. No unified operating cadence." },
+        changeCapacity: { score: 2, notes: "ERP rollout is consuming all available change bandwidth." },
+        middleBuyIn: { score: 2, notes: "Dispatchers and branch managers openly skeptical of 'another system.'" },
+        incentives: { score: 3, notes: "Branch P&L incentives exist but don't reward cross-brand standardization." },
+      },
       opportunities: [
         { id:"c1", title:"AI-generated quoting from site photos", category:"sales", desc:"Field-tech uploads photos + notes; AI generates a customer-ready quote in minutes. Cut quote cycle from 3 days to 20 minutes; win rate expected to lift 15%.", ebitdaImpact:0.95, effortWeeks:14, confidence:0.55, timeToImpact:8 },
         { id:"c2", title:"Dispatch optimization copilot", category:"ops", desc:"AI-augmented route/dispatch across the 4 brands. Reduce drive time 12%, add 0.4 jobs/tech/day.", ebitdaImpact:0.72, effortWeeks:16, confidence:0.6, timeToImpact:9 },
@@ -269,6 +288,12 @@ const SAMPLE = {
       ]
     },
     { id: "riverstone", name: "RiverStone Retail", sector: "DTC Consumer (Home)", revenue: 67.0, ebitda: 8.0, employees: 95, aiMaturity: "Adopting", exitMultiple: 9, notes: "DTC home goods brand. Already using Klaviyo + Shopify. CMO piloted Jasper. Opportunity is in merchandising, personalization, and back-office scale.",
+      alignment: {
+        leadership: { score: 4, notes: "CEO and CMO both pushing AI agenda; CFO supportive after content-cost savings demo." },
+        changeCapacity: { score: 3, notes: "Lean team running hot — capacity exists but sequencing matters." },
+        middleBuyIn: { score: 4, notes: "Marketing team already uses AI tools daily; ops team curious, not resistant." },
+        incentives: { score: 4, notes: "Margin-based bonuses align well with efficiency gains." },
+      },
       opportunities: [
         { id:"r1", title:"AI merchandising & assortment planning", category:"ops", desc:"AI-driven SKU rationalization + assortment planning per channel. Reduce overstock by 22%, freeing working capital & lifting margin.", ebitdaImpact:0.85, effortWeeks:14, confidence:0.6, timeToImpact:8 },
         { id:"r2", title:"1:1 personalization at email + on-site", category:"marketing", desc:"AI-generated personalized email content and landing pages per segment. Lift email revenue 18% (currently 34% of total).", ebitdaImpact:0.62, effortWeeks:10, confidence:0.7, timeToImpact:6 },
@@ -307,7 +332,7 @@ const SAMPLE = {
   ]
 };
 
-const STORAGE_KEY = "portco-ai-roadmap-v2";
+const STORAGE_KEY = "portco-ai-roadmap-v3";
 const API_KEY_STORAGE = "portco-anthropic-key";
 const MODEL_STORAGE = "portco-anthropic-model";
 
@@ -342,6 +367,22 @@ function fmtM(x) {
 }
 function fmtPct(x) { return (x*100).toFixed(0) + "%"; }
 
+function alignmentStats(p) {
+  const a = p.alignment || {};
+  const scores = ALIGNMENT_DIMS.map(d => a[d.id]?.score || 3);
+  const avg = scores.reduce((x, y) => x + y, 0) / scores.length;
+  // Readiness factor: avg 1 → 60% of identified value realized; avg 5 → 100%.
+  const realization = 0.6 + 0.4 * (avg - 1) / 4;
+  return { avg, realization, scores };
+}
+
+function readinessLabel(avg) {
+  if (avg >= 4.0) return { label: "High readiness", cls: "good" };
+  if (avg >= 3.0) return { label: "Moderate readiness", cls: "gray" };
+  if (avg >= 2.0) return { label: "Low readiness", cls: "warn" };
+  return { label: "At-risk", cls: "bad" };
+}
+
 function portcoStats(p) {
   const totalEBITDALift = p.opportunities.reduce((a, o) => a + (o.ebitdaImpact * o.confidence), 0);
   const rawEBITDALift = p.opportunities.reduce((a, o) => a + o.ebitdaImpact, 0);
@@ -351,7 +392,11 @@ function portcoStats(p) {
   const newEBITDA = p.ebitda + totalEBITDALift;
   const newEV = newEBITDA * p.exitMultiple;
   const evLiftPct = currentEV > 0 ? evImpact / currentEV : 0;
-  return { totalEBITDALift, rawEBITDALift, evImpact, rawEVImpact, currentEV, newEBITDA, newEV, evLiftPct };
+  const align = alignmentStats(p);
+  const realizedLift = totalEBITDALift * align.realization;
+  const realizedEvImpact = realizedLift * p.exitMultiple;
+  return { totalEBITDALift, rawEBITDALift, evImpact, rawEVImpact, currentEV, newEBITDA, newEV, evLiftPct,
+           alignAvg: align.avg, realization: align.realization, realizedLift, realizedEvImpact };
 }
 
 function portfolioStats() {
@@ -365,10 +410,12 @@ function portfolioStats() {
       rawEbitdaLift: a.rawEbitdaLift + s.rawEBITDALift,
       evImpact: a.evImpact + s.evImpact,
       rawEvImpact: a.rawEvImpact + s.rawEVImpact,
+      realizedEvImpact: a.realizedEvImpact + s.realizedEvImpact,
+      realizedLift: a.realizedLift + s.realizedLift,
       newEV: a.newEV + s.newEV,
       oppsCount: a.oppsCount + p.opportunities.length,
     };
-  }, { revenue:0, ebitda:0, currentEV:0, ebitdaLift:0, rawEbitdaLift:0, evImpact:0, rawEvImpact:0, newEV:0, oppsCount:0 });
+  }, { revenue:0, ebitda:0, currentEV:0, ebitdaLift:0, rawEbitdaLift:0, evImpact:0, rawEvImpact:0, realizedEvImpact:0, realizedLift:0, newEV:0, oppsCount:0 });
   totals.evLiftPct = totals.currentEV > 0 ? totals.evImpact / totals.currentEV : 0;
   return totals;
 }
@@ -516,8 +563,8 @@ function renderPortcoCard(p) {
         <div class="m"><div class="l">Exit mult.</div><div class="v">${p.exitMultiple}x</div></div>
       </div>
       <div class="opps-summary">
-        <span>${p.opportunities.length} opportunities · ${fmtM(s.totalEBITDALift)} EBITDA lift</span>
-        <span class="ev-hero">+${fmtM(s.evImpact)} EV</span>
+        <span>${p.opportunities.length} opportunities · <span class="badge ${readinessLabel(s.alignAvg).cls}" style="font-size:10px;">${readinessLabel(s.alignAvg).label}</span></span>
+        <span class="ev-hero">+${fmtM(s.realizedEvImpact)} expected EV</span>
       </div>
     </div>
   `;
@@ -546,7 +593,7 @@ function renderPortcoDetail() {
       <div class="stat"><div class="label">Revenue</div><div class="value">${fmtM(p.revenue)}</div></div>
       <div class="stat"><div class="label">EBITDA</div><div class="value">${fmtM(p.ebitda)}</div><div class="sub">${fmtPct(p.ebitda/p.revenue)} margin</div></div>
       <div class="stat"><div class="label">Current EV</div><div class="value">${fmtM(s.currentEV)}</div><div class="sub">at ${p.exitMultiple}x</div></div>
-      <div class="stat"><div class="label">EV opportunity</div><div class="value" style="color:var(--good)">+${fmtM(s.evImpact)}</div><div class="delta">${fmtPct(s.evLiftPct)} lift</div></div>
+      <div class="stat"><div class="label">EV opportunity</div><div class="value" style="color:var(--good)">+${fmtM(s.evImpact)}</div><div class="sub">expected realized: <strong>+${fmtM(s.realizedEvImpact)}</strong> at ${fmtPct(s.realization)} readiness</div></div>
     </div>
 
     <div class="card">
@@ -569,6 +616,29 @@ function renderPortcoDetail() {
         </div>
       </div>
       <button class="btn primary" onclick="savePortco('${p.id}')">Save changes</button>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;">
+        <h2 style="margin-bottom:0;">Execution readiness (1 = weak / 5 = strong)</h2>
+        <span class="badge ${readinessLabel(s.alignAvg).cls}">${readinessLabel(s.alignAvg).label} · ${fmtPct(s.realization)} of identified value expected to be realized</span>
+      </div>
+      <p style="color:var(--muted);font-size:12px;margin-top:6px;">Identified value only becomes real if the team can execute. These four dimensions set the readiness factor applied to every EBITDA estimate below.</p>
+      ${ALIGNMENT_DIMS.map(d => {
+        const a = (p.alignment || {})[d.id] || { score: 3, notes: "" };
+        return `
+        <div class="score-row">
+          <div class="dim">${d.label}<div class="sub">${d.sub}</div></div>
+          <div class="score-pills">
+            ${[1,2,3,4,5].map(n => {
+              const cls = a.score === n ? "selected " + (n <= 2 ? "low" : n === 3 ? "mid" : "high") : "";
+              return `<div class="score-pill ${cls}" onclick="setAlignScore('${p.id}','${d.id}',${n})">${n}</div>`;
+            }).join("")}
+          </div>
+          <textarea class="score-notes" placeholder="Evidence, interviews, observations…" onchange="setAlignNotes('${p.id}','${d.id}',this.value)">${escapeHtml(a.notes)}</textarea>
+        </div>
+        `;
+      }).join("")}
     </div>
 
     <div class="card">
@@ -662,6 +732,20 @@ function addPortco() {
   currentPortcoId = id;
   currentTab = "portfolio";
   save(); render();
+}
+function setAlignScore(pid, dim, n) {
+  const p = state.portcos.find(x => x.id === pid);
+  if (!p.alignment) p.alignment = {};
+  if (!p.alignment[dim]) p.alignment[dim] = { score: n, notes: "" };
+  else p.alignment[dim].score = n;
+  save(); render();
+}
+function setAlignNotes(pid, dim, notes) {
+  const p = state.portcos.find(x => x.id === pid);
+  if (!p.alignment) p.alignment = {};
+  if (!p.alignment[dim]) p.alignment[dim] = { score: 3, notes };
+  else p.alignment[dim].notes = notes;
+  save();
 }
 function editOpp(id) { editingOppId = id; render(); }
 function saveOpp(pid, oid) {
@@ -863,13 +947,14 @@ function renderReport() {
 
       <h2>Executive summary</h2>
       <p>Across a portfolio of ${state.portcos.length} companies representing ${fmtM(s.revenue)} in aggregate revenue and ${fmtM(s.currentEV)} in current enterprise value, we have identified <strong>${s.oppsCount} concrete AI-enabled operational opportunities</strong> that, when risk-adjusted for confidence, would generate approximately <strong style="color:var(--good)">${fmtM(s.ebitdaLift)} in incremental EBITDA</strong> and translate into <strong style="color:var(--indigo-dark)">${fmtM(s.evImpact)} of enterprise value creation</strong> at exit — a lift of ${fmtPct(s.evLiftPct)} above the current run-rate.</p>
+      <p><strong>Identified value is not realized value.</strong> After assessing each company's execution readiness — leadership alignment, change capacity, middle-management buy-in, and incentive alignment — we expect <strong style="color:var(--indigo-dark)">${fmtM(s.realizedEvImpact)}</strong> of that value to be realized on the current trajectory. The gap between identified and expected value is an alignment problem, not a technology problem — and it is addressable. Where readiness scores are low, targeted organizational work ahead of the technical build recovers most of the difference.</p>
       <p>The concentration of opportunity is skewed toward three categories: <strong>${catRows.slice(0,3).map(c => categoryLabel(c[0])).join(", ")}</strong>. A staged 12-month rollout across the top-ranked opportunities per portco would deliver the majority of this value within a single hold-period year.</p>
 
       <div class="grid-4" style="margin-top:16px;">
         <div class="stat"><div class="label">Aggregate revenue</div><div class="value">${fmtM(s.revenue)}</div></div>
         <div class="stat"><div class="label">EBITDA lift (adj.)</div><div class="value" style="color:var(--good)">+${fmtM(s.ebitdaLift)}</div></div>
-        <div class="stat"><div class="label">EV creation potential</div><div class="value" style="color:var(--indigo-dark)">${fmtM(s.evImpact)}</div></div>
-        <div class="stat"><div class="label">Lift vs. current EV</div><div class="value">${fmtPct(s.evLiftPct)}</div></div>
+        <div class="stat"><div class="label">EV creation identified</div><div class="value" style="color:var(--indigo-dark)">${fmtM(s.evImpact)}</div></div>
+        <div class="stat"><div class="label">Expected realized EV</div><div class="value" style="color:var(--good)">${fmtM(s.realizedEvImpact)}</div><div class="sub">after readiness adjustment</div></div>
       </div>
     </div>
 
@@ -877,7 +962,7 @@ function renderReport() {
       <h2>Value creation by portfolio company</h2>
       <canvas id="report-portco-chart" height="220"></canvas>
       <table style="margin-top:16px;">
-        <thead><tr><th>Rank</th><th>Company</th><th>Sector</th><th>Current EV</th><th>EBITDA lift</th><th>EV creation</th><th>Lift %</th></tr></thead>
+        <thead><tr><th>Rank</th><th>Company</th><th>Sector</th><th>Current EV</th><th>EV identified</th><th>Readiness</th><th>Expected realized</th></tr></thead>
         <tbody>
           ${byPortco.map((row, i) => `
             <tr>
@@ -885,9 +970,9 @@ function renderReport() {
               <td><strong>${escapeHtml(row.p.name)}</strong></td>
               <td>${escapeHtml(row.p.sector)}</td>
               <td>${fmtM(row.s.currentEV)}</td>
-              <td class="impact-cell">+${fmtM(row.s.totalEBITDALift)}</td>
               <td class="ev-cell">${fmtM(row.s.evImpact)}</td>
-              <td><span class="badge good">+${fmtPct(row.s.evLiftPct)}</span></td>
+              <td><span class="badge ${readinessLabel(row.s.alignAvg).cls}">${fmtPct(row.s.realization)}</span></td>
+              <td class="impact-cell">+${fmtM(row.s.realizedEvImpact)}</td>
             </tr>
           `).join("")}
         </tbody>
@@ -900,8 +985,31 @@ function renderReport() {
     </div>
 
     <div class="report-section">
+      <h2>Execution readiness by company</h2>
+      <p style="color:var(--muted);">Identified value only converts to realized value when the team can execute. Readiness below is scored on leadership alignment, change capacity, middle-management buy-in, and incentive alignment.</p>
+      ${state.portcos.map(p => {
+        const ps = portcoStats(p);
+        const rl = readinessLabel(ps.alignAvg);
+        const weakest = ALIGNMENT_DIMS.slice().sort((a,b) => ((p.alignment||{})[a.id]?.score||3) - ((p.alignment||{})[b.id]?.score||3))[0];
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);">
+            <div>
+              <strong>${escapeHtml(p.name)}</strong>
+              <div style="font-size:12px;color:var(--muted);">Weakest dimension: ${weakest.label} — ${escapeHtml((p.alignment||{})[weakest.id]?.notes || "no notes")}</div>
+            </div>
+            <div style="text-align:right;">
+              <span class="badge ${rl.cls}">${rl.label}</span>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px;">${fmtPct(ps.realization)} of identified value expected</div>
+            </div>
+          </div>
+        `;
+      }).join("")}
+    </div>
+
+    <div class="report-section">
       <h2>Recommended next steps</h2>
       <ol style="padding-left: 20px; color: var(--text);">
+        <li><strong>Readiness remediation first.</strong> For companies scoring below Moderate readiness, address the weakest alignment dimension before funding the technical build — this is the cheapest EV lever in the entire program.</li>
         <li><strong>Prioritization workshop.</strong> Confirm portco owner buy-in on the top 3 opportunities each. 90-minute session per portco.</li>
         <li><strong>Deep-dive assessment</strong> on the top 5 portfolio-wide opportunities (2–3 weeks each). Validates savings estimates with real usage data.</li>
         <li><strong>Pilot deployments</strong> at 2 fast-moving portcos to prove the model before scaling across the portfolio.</li>
