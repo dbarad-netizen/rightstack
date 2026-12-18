@@ -200,11 +200,12 @@
 <div id="app">
   <aside>
     <div class="brand">
-      <div class="logo"><div class="dot"></div><div><div class="name">PortCo AI Roadmap</div><div class="sub">Prototype · v0.5</div></div></div>
+      <div class="logo"><div class="dot"></div><div><div class="name">PortCo AI Roadmap</div><div class="sub">Prototype · v0.6</div></div></div>
     </div>
     <nav>
       <div class="section-label">Intake</div>
       <a data-tab="scan">Quick Scan</a>
+      <a data-tab="pipeline">Pipeline</a>
       <div class="section-label">Value Creation</div>
       <a data-tab="firm">PE Firm</a>
       <a data-tab="portfolio">Portfolio</a>
@@ -270,6 +271,20 @@ function planComplete(o) {
   const pl = o.plan || {};
   return PLAN_QUESTIONS.every(q => (pl[q.id] || "").trim().length > 0);
 }
+
+const BUILD_SIZES = [
+  { id: "tbd", label: "Not sized", cls: "gray", who: "sizing pending" },
+  { id: "simple", label: "Simple", cls: "good", who: "we build it" },
+  { id: "operational", label: "Operational", cls: "", who: "we build with a freelancer" },
+  { id: "complicated", label: "Complicated", cls: "warn", who: "automation shop" },
+  { id: "custom", label: "Custom", cls: "bad", who: "engineering partner (referral)" },
+];
+function buildSizeBadge(id) {
+  const b = BUILD_SIZES.find(x => x.id === id) || BUILD_SIZES[0];
+  return `<span class="badge ${b.cls}" title="${b.who}">${b.label}${b.id !== "tbd" ? " · " + b.who : ""}</span>`;
+}
+
+const PIPELINE_STAGES = ["Lead", "Scan", "Paid diagnosis", "Proposal", "Build", "Partnership", "Closed / lost"];
 
 const ALIGNMENT_DIMS = [
   { id: "leadership", label: "Leadership Alignment", sub: "Is the executive team unified on priorities and the AI agenda" },
@@ -376,6 +391,7 @@ function migrateOpp(o) {
   if (o.basis === undefined) o.basis = "Benchmark-based estimate — not yet validated against this company's data.";
   if (o.hoursSavedWeekly === undefined) o.hoursSavedWeekly = 0;
   if (o.plan === undefined) o.plan = { handoffMode: "assists", handoff: "", brief: "", check: "", own: "" };
+  if (o.buildSize === undefined) o.buildSize = "tbd";
 }
 function migrateCompany(c) {
   if (c.clientType === undefined) c.clientType = "pe";
@@ -384,11 +400,14 @@ function migrateCompany(c) {
   if (c.constraint === undefined) c.constraint = "";
   if (c.constraintEvidence === undefined) c.constraintEvidence = "assumed";
   if (c.mgmtQuestions === undefined) c.mgmtQuestions = [];
+  if (c.holdOff === undefined) c.holdOff = [];
+  if (c.offer === undefined) c.offer = { include: false, text: "" };
   (c.opportunities || []).forEach(migrateOpp);
 }
 state.portcos.forEach(migrateCompany);
 state.diligence.forEach(migrateCompany);
 if (!state.firm.firmType) state.firm.firmType = "portfolio";
+if (!state.pipeline) state.pipeline = [];
 function isSingleMode() { return state.firm.firmType === "single"; }
 
 let currentTab = "firm";
@@ -527,6 +546,7 @@ function render() {
   });
   const main = document.getElementById("main");
   if (currentTab === "scan") main.innerHTML = renderScan();
+  else if (currentTab === "pipeline") main.innerHTML = renderPipeline();
   else if (currentTab === "firm") main.innerHTML = renderFirm();
   else if (currentTab === "portfolio") main.innerHTML = currentPortcoId ? renderPortcoDetail() : renderPortfolio();
   else if (currentTab === "opportunities") main.innerHTML = renderOpportunities();
@@ -713,7 +733,13 @@ function renderPortcoDetail() {
         <div class="breadcrumb"><a onclick="currentPortcoId=null;render()">← Portfolio</a> · ${state.firm.name}</div>
         <h1>${escapeHtml(p.name)}</h1>
       </div>
-      <div class="actions"><button class="btn danger" onclick="deletePortco('${p.id}')">Delete portco</button></div>
+      <div class="actions">
+        ${(() => { const r = pipelineRecordFor("portco", p.id);
+          return r
+            ? `<button class="btn" onclick="currentTab='pipeline';render()">Pipeline: ${escapeHtml(r.stage)}${r.nextStep ? " · next: " + escapeHtml(r.nextStep) : ""} →</button>`
+            : `<button class="btn" onclick="addPipelineRecord('${escapeAttr(p.name)}','Lead','portco','${p.id}');render()">+ Add to pipeline</button>`; })()}
+        <button class="btn danger" onclick="deletePortco('${p.id}')">Delete portco</button>
+      </div>
     </div>
 
     <div class="grid-4">
@@ -828,6 +854,30 @@ function renderPortcoDetail() {
     </div>` : ""}
 
     <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 style="margin-bottom:0;">What we'd hold off on</h2>
+        <button class="btn small" onclick="addHoldOff('${p.id}')">+ Add</button>
+      </div>
+      <p style="color:var(--muted);font-size:12px;margin-top:6px;">Tempting ideas we'd skip for now, with the reason. These appear in the client report — saying no is part of the advice.</p>
+      ${(p.holdOff||[]).length === 0 ? `<div class="desc" style="color:var(--muted);">None recorded.</div>` : `
+      <ul class="risk-list">
+        ${p.holdOff.map((h, i) => `
+          <li><span class="flag" style="color:var(--warn);">⏸</span>
+            <input value="${escapeAttr(h.title)}" placeholder="The idea" onchange="updHoldOff('${p.id}',${i},'title',this.value)" style="flex:0 0 35%;">
+            <input value="${escapeAttr(h.reason)}" placeholder="Why it waits" onchange="updHoldOff('${p.id}',${i},'reason',this.value)">
+            <button onclick="delHoldOff('${p.id}',${i})">×</button></li>`).join("")}
+      </ul>`}
+    </div>
+
+    <div class="card">
+      <h2>Offer — only if it fits</h2>
+      <div class="field inline">
+        <label style="min-width:auto;"><input type="checkbox" id="p-offer-include" ${p.offer && p.offer.include ? "checked" : ""} onchange="updOffer('${p.id}')" style="width:auto;margin-right:8px;">Include an offer in the client report</label>
+      </div>
+      <div class="field"><textarea id="p-offer-text" rows="3" placeholder="What we'd propose and why it's the right next step for this client — written plainly. Leave the box unchecked if the plan doesn't call for one." onchange="updOffer('${p.id}')">${escapeHtml((p.offer||{}).text || "")}</textarea></div>
+    </div>
+
+    <div class="card">
       <h2>Impact chart</h2>
       <canvas id="portco-chart" height="240"></canvas>
       <div class="waterfall-legend">
@@ -853,7 +903,7 @@ function renderOppRow(context, o, isDiligence) {
     return `
       <tr class="opp-row" onclick="event.stopPropagation();${editFn}('${o.id}')">
         <td class="title-cell">${escapeHtml(o.title)}<div class="desc">${escapeHtml(o.desc)}</div>
-          <div class="desc" style="margin-top:4px;">${evidenceBadge(o.evidence)} ${planComplete(o) ? '<span class="badge good">4Q plan ✓</span>' : '<span class="badge gray">plan pending</span>'}${(o.hoursSavedWeekly||0) > 0 ? ` <span class="badge">~${o.hoursSavedWeekly}h/wk saved</span>` : ""} <span style="font-style:italic;">${escapeHtml(o.basis || "")}</span></div></td>
+          <div class="desc" style="margin-top:4px;">${evidenceBadge(o.evidence)} ${planComplete(o) ? '<span class="badge good">4Q plan ✓</span>' : '<span class="badge gray">plan pending</span>'} ${buildSizeBadge(o.buildSize)}${(o.hoursSavedWeekly||0) > 0 ? ` <span class="badge">~${o.hoursSavedWeekly}h/wk saved</span>` : ""} <span style="font-style:italic;">${escapeHtml(o.basis || "")}</span></div></td>
         <td><span class="badge gray">${categoryLabel(o.category)}</span></td>
         <td class="impact-cell">${isPreRev ? "—" : fmtM(o.ebitdaImpact)}${isPreRev ? "" : `<div class="desc">${fmtM(o.ebitdaLow ?? o.ebitdaImpact)}–${fmtM(o.ebitdaHigh ?? o.ebitdaImpact)}</div>`}</td>
         <td>${o.effortWeeks}w</td>
@@ -877,6 +927,7 @@ function renderOppRow(context, o, isDiligence) {
           <div class="field"><label>Evidence</label><select id="o-ev">${EVIDENCE.map(e => `<option value="${e.id}" ${e.id===(o.evidence||"assumed")?"selected":""}>${e.label}</option>`).join("")}</select></div>
           <div class="field full"><label>Basis — what's behind this number</label><textarea id="o-basis" rows="2" placeholder="Where the estimate comes from: data examined, client statement, or the assumption made.">${escapeHtml(o.basis || "")}</textarea></div>
           <div class="field"><label>Hours saved / week (0 if n/a)</label><input id="o-hours" type="number" step="0.5" min="0" value="${o.hoursSavedWeekly || 0}"></div>
+          <div class="field"><label>Build size — who executes</label><select id="o-bsize">${BUILD_SIZES.map(b => `<option value="${b.id}" ${b.id===(o.buildSize||"tbd")?"selected":""}>${b.label} — ${b.who}</option>`).join("")}</select></div>
           <div class="field"><label>Hand off — who does what</label><select id="o-hmode">${HANDOFF_MODES.map(h => `<option value="${h.id}" ${h.id===((o.plan||{}).handoffMode||"assists")?"selected":""}>${h.label}</option>`).join("")}</select></div>
           <div class="field full" style="margin-top:4px;"><label style="color:var(--indigo-dark);">The four questions — the plan for this AI job</label></div>
           ${PLAN_QUESTIONS.map(q => `
@@ -924,6 +975,28 @@ function addPortco() {
   currentTab = "portfolio";
   save(); render();
 }
+function addHoldOff(pid) {
+  const p = state.portcos.find(x => x.id === pid);
+  p.holdOff.push({ title: "", reason: "" });
+  save(); render();
+}
+function updHoldOff(pid, i, field, val) {
+  const p = state.portcos.find(x => x.id === pid);
+  p.holdOff[i][field] = val;
+  save();
+}
+function delHoldOff(pid, i) {
+  const p = state.portcos.find(x => x.id === pid);
+  p.holdOff.splice(i, 1);
+  save(); render();
+}
+function updOffer(pid) {
+  const p = state.portcos.find(x => x.id === pid);
+  if (!p.offer) p.offer = { include: false, text: "" };
+  p.offer.include = document.getElementById("p-offer-include").checked;
+  p.offer.text = document.getElementById("p-offer-text").value;
+  save();
+}
 function setAlignScore(pid, dim, n) {
   const p = state.portcos.find(x => x.id === pid);
   if (!p.alignment) p.alignment = {};
@@ -953,6 +1026,7 @@ function readOppEditor(o) {
   o.evidence = document.getElementById("o-ev").value;
   o.basis = document.getElementById("o-basis").value;
   o.hoursSavedWeekly = Math.max(0, parseFloat(document.getElementById("o-hours").value) || 0);
+  o.buildSize = document.getElementById("o-bsize").value;
   if (!o.plan) o.plan = {};
   o.plan.handoffMode = document.getElementById("o-hmode").value;
   PLAN_QUESTIONS.forEach(q => { o.plan[q.id] = document.getElementById("o-plan-" + q.id).value; });
@@ -1009,7 +1083,7 @@ async function generateOpportunityWithClaude(context, isDiligence) {
   const system = `You are an experienced private-equity operating partner and AI-transformation advisor. You help PE firms identify concrete, high-value AI-enabled operational opportunities inside their ${contextType}. You are practical, financially literate, and skeptical of AI hype — every opportunity you propose must have a clear business mechanism and a realistic EBITDA impact.
 
 You will output a single opportunity as strict JSON, no prose, no markdown fences. Schema:
-{"title": "short concrete opportunity title (max 8 words)", "category": "one of: sales | marketing | support | ops | finance | product | hr", "desc": "2-3 sentence description explaining what would be built, who benefits, and what mechanism drives EBITDA impact", "ebitdaImpact": <number, $M annual EBITDA impact at steady state, base case>, "ebitdaLow": <number, conservative case>, "ebitdaHigh": <number, optimistic case>, "basis": "one sentence stating the assumption behind the numbers, honestly", "hoursSavedWeekly": <number, hours per week of human time saved, 0 if not applicable>, "effortWeeks": <int, weeks to implement>, "confidence": <number 0-1, your confidence this delivers>, "timeToImpact": <int, months to measurable impact>, "plan": {"handoffMode": "one of: alone (AI does it alone) | assists (AI helps a person) | rules (AI acts on its own within set rules)", "handoff": "what AI does and what people keep", "brief": "how to set it up — materials, examples, rules", "check": "how we know it's right — review approach", "own": "who is responsible and what the safeguards are"}}
+{"title": "short concrete opportunity title (max 8 words)", "category": "one of: sales | marketing | support | ops | finance | product | hr", "desc": "2-3 sentence description explaining what would be built, who benefits, and what mechanism drives EBITDA impact", "ebitdaImpact": <number, $M annual EBITDA impact at steady state, base case>, "ebitdaLow": <number, conservative case>, "ebitdaHigh": <number, optimistic case>, "basis": "one sentence stating the assumption behind the numbers, honestly", "hoursSavedWeekly": <number, hours per week of human time saved, 0 if not applicable>, "effortWeeks": <int, weeks to implement>, "confidence": <number 0-1, your confidence this delivers>, "timeToImpact": <int, months to measurable impact>, "plan": {"handoffMode": "one of: alone (AI does it alone) | assists (AI helps a person) | rules (AI acts on its own within set rules)", "handoff": "what AI does and what people keep", "brief": "how to set it up — materials, examples, rules", "check": "how we know it's right — review approach", "own": "who is responsible and what the safeguards are"}, "buildSize": "one of: simple (an advisor builds it with no-code/AI tools) | operational (advisor plus a freelancer) | complicated (an automation shop) | custom (a full engineering partner)"}
 
 All figures you produce are estimates and will be tagged "assumed" until validated. Never inflate: if the company's size or the evidence is thin, say so in the basis and keep numbers conservative.`;
 
@@ -1050,6 +1124,7 @@ Return one opportunity as JSON only.`;
     confidence: Math.min(1, Math.max(0, parseFloat(parsed.confidence) || 0.5)),
     timeToImpact: Math.max(1, parseInt(parsed.timeToImpact) || 6),
     plan: normalizePlan(parsed.plan),
+    buildSize: ["simple","operational","complicated","custom"].includes(parsed.buildSize) ? parsed.buildSize : "tbd",
   };
 }
 
@@ -1186,7 +1261,7 @@ function renderSingleReport() {
             <tr>
               <td><strong>${i+1}</strong></td>
               <td class="title-cell">${escapeHtml(o.title)}<div class="desc">${escapeHtml(o.desc)}</div>
-                <div class="desc" style="margin-top:4px;">${evidenceBadge(o.evidence)} <span style="font-style:italic;">${escapeHtml(o.basis || "")}</span></div>
+                <div class="desc" style="margin-top:4px;">${evidenceBadge(o.evidence)} ${buildSizeBadge(o.buildSize)} <span style="font-style:italic;">${escapeHtml(o.basis || "")}</span></div>
                 ${planComplete(o) ? `<div class="desc" style="margin-top:6px;"><strong>Hand off:</strong> ${escapeHtml(HANDOFF_MODES.find(h=>h.id===(o.plan.handoffMode||"assists"))?.label || "")} — ${escapeHtml(o.plan.handoff)}<br><strong>Brief:</strong> ${escapeHtml(o.plan.brief)}<br><strong>Check:</strong> ${escapeHtml(o.plan.check)}<br><strong>Own:</strong> ${escapeHtml(o.plan.own)}</div>` : ""}
               </td>
               <td class="impact-cell">${s.preRevenue ? ((o.hoursSavedWeekly||0) > 0 ? "~" + o.hoursSavedWeekly + "h/wk" : "—") : fmtM(o.ebitdaImpact * o.confidence)}</td>
@@ -1202,10 +1277,25 @@ function renderSingleReport() {
       <p>Overall: <span class="badge ${rl.cls}">${rl.label}</span> — we expect ${fmtPct(s.realization)} of identified value to be realized on the current trajectory. Weakest dimension: <strong>${weakest.label}</strong>${(p.alignment||{})[weakest.id]?.notes ? " — " + escapeHtml((p.alignment||{})[weakest.id].notes) : ""}. ${s.realization < 0.8 ? "Closing this gap is the cheapest value in the whole plan, and it comes before technology spend." : ""}</p>
     </div>
 
+    ${(p.holdOff||[]).filter(h => h.title.trim()).length ? `
+    <div class="report-section">
+      <h2>What we'd hold off on</h2>
+      <p style="color:var(--muted);font-size:13px;">Ideas that came up and don't make the cut right now — and why.</p>
+      <ul class="risk-list">
+        ${p.holdOff.filter(h => h.title.trim()).map(h => `<li><span class="flag" style="color:var(--warn);">⏸</span><span><strong>${escapeHtml(h.title)}</strong>${h.reason ? " — " + escapeHtml(h.reason) : ""}</span></li>`).join("")}
+      </ul>
+    </div>` : ""}
+
     ${(p.mgmtQuestions||[]).length ? `
     <div class="report-section">
       <h2>What we need to confirm</h2>
       <ol style="padding-left:20px;">${p.mgmtQuestions.map(q => `<li style="margin-bottom:6px;">${escapeHtml(q)}</li>`).join("")}</ol>
+    </div>` : ""}
+
+    ${(p.offer && p.offer.include && p.offer.text.trim()) ? `
+    <div class="report-section">
+      <h2>How we can help</h2>
+      <p>${escapeHtml(p.offer.text)}</p>
     </div>` : ""}
   `;
 }
@@ -1809,7 +1899,8 @@ async function runScan() {
 
 Output strict JSON, no prose, no fences:
 {"profile": {"name": "", "sector": "", "stage": "one of: Pre-revenue | Early revenue | Established", "revenue": <number $M, 0 if unknown>, "ebitda": <number $M, 0 if unknown>, "employees": <int, 0 if unknown>, "notes": "2-3 sentences: what this business does and how it appears to operate", "constraint": "one sentence: hypothesis for the biggest bottleneck gating growth or profit — say plainly if it doesn't look like an AI problem"},
-"opportunities": [3-5 of {"title": "", "category": "sales|marketing|support|ops|finance|product|hr", "desc": "2-3 sentences", "ebitdaImpact": <number $M base, 0 if company too early to quantify>, "ebitdaLow": <number>, "ebitdaHigh": <number>, "basis": "the assumption behind these numbers, stated honestly", "hoursSavedWeekly": <number, hours/week of human time saved, 0 if n/a>, "effortWeeks": <int>, "confidence": <0-1>, "timeToImpact": <int months>, "plan": {"handoffMode": "alone|assists|rules", "handoff": "what AI does, what people keep", "brief": "setup — materials, examples, rules", "check": "how to verify it's right", "own": "who is responsible, what safeguards"}}],
+"opportunities": [3-5 of {"title": "", "category": "sales|marketing|support|ops|finance|product|hr", "desc": "2-3 sentences", "ebitdaImpact": <number $M base, 0 if company too early to quantify>, "ebitdaLow": <number>, "ebitdaHigh": <number>, "basis": "the assumption behind these numbers, stated honestly", "hoursSavedWeekly": <number, hours/week of human time saved, 0 if n/a>, "effortWeeks": <int>, "confidence": <0-1>, "timeToImpact": <int months>, "plan": {"handoffMode": "alone|assists|rules", "handoff": "what AI does, what people keep", "brief": "setup — materials, examples, rules", "check": "how to verify it's right", "own": "who is responsible, what safeguards"}, "buildSize": "simple|operational|complicated|custom"}],
+"holdOff": [1-3 of {"title": "a tempting idea we would NOT pursue now", "reason": "why it should wait — honestly"}],
 "mgmtQuestions": [5-8 pointed questions for management, each designed to convert a key assumption above into a stated or measured fact]}`;
     const user = `Scan this company from the public material below.${nameHint ? ` The company is called "${nameHint}".` : ""}
 
@@ -1841,6 +1932,7 @@ Return the JSON only.`;
       confidence: Math.min(1, Math.max(0, parseFloat(o.confidence) || 0.4)),
       timeToImpact: Math.max(1, parseInt(o.timeToImpact) || 6),
       plan: normalizePlan(o.plan),
+      buildSize: ["simple","operational","complicated","custom"].includes(o.buildSize) ? o.buildSize : "tbd",
     }));
     const common = {
       name: prof.name || nameHint || "Scanned company",
@@ -1854,6 +1946,8 @@ Return the JSON only.`;
       constraintEvidence: "assumed",
       financialsEvidence: "assumed",
       mgmtQuestions: (parsed.mgmtQuestions || []).map(String),
+      holdOff: (parsed.holdOff || []).map(h => ({ title: String(h.title || ""), reason: String(h.reason || "") })),
+      offer: { include: false, text: "" },
       opportunities: opps,
     };
     if (dest === "portco" || dest === "owner") {
@@ -1862,6 +1956,7 @@ Return the JSON only.`;
         clientType: dest === "owner" ? "owner" : "pe",
         exitMultiple: dest === "owner" ? 1 : (state.firm.avgExitMultiple || 8) });
       save();
+      addPipelineRecord(common.name, "Scan", "portco", id);
       currentTab = "portfolio"; currentPortcoId = id;
     } else {
       const id = "scan-d-" + Date.now();
@@ -1870,6 +1965,7 @@ Return the JSON only.`;
       state.diligence.push({ id, ...common, proposedPrice: 0, proposedMultiple: 0, targetHold: 5,
         targetExitMultiple: state.firm.avgExitMultiple || 10, scores, risks: ["All figures from public scan — nothing verified yet"] });
       save();
+      addPipelineRecord(common.name, "Scan", "diligence", id);
       currentTab = "diligence"; currentDiligenceId = id;
     }
     render();
@@ -1878,6 +1974,78 @@ Return the JSON only.`;
     btn.disabled = false;
     btn.textContent = "Run scan";
   }
+}
+
+/* ---------- PIPELINE ---------- */
+function pipelineRecordFor(kind, id) {
+  return state.pipeline.find(r => r.linkKind === kind && r.linkId === id);
+}
+function renderPipeline() {
+  const sorted = [...state.pipeline].sort((a, b) =>
+    PIPELINE_STAGES.indexOf(a.stage) - PIPELINE_STAGES.indexOf(b.stage) || (a.nextDate || "9999").localeCompare(b.nextDate || "9999"));
+  const today = new Date().toISOString().slice(0, 10);
+  const counts = PIPELINE_STAGES.map(st => ({ st, n: state.pipeline.filter(r => r.stage === st).length })).filter(x => x.n > 0);
+  return `
+    <div class="page-header">
+      <div class="title"><h1>Pipeline</h1><div class="breadcrumb">Every client and target, from first idea through sales and delivery. ${counts.map(c => `${c.st}: ${c.n}`).join(" · ") || "Empty."}</div></div>
+      <div class="actions"><button class="btn primary" onclick="addPipelineRecord()">+ Add record</button></div>
+    </div>
+    <div class="card">
+      ${state.pipeline.length === 0 ? `<div class="empty"><h3>No engagements tracked yet</h3><p>Quick Scans add themselves here automatically. Add leads manually with the button above.</p></div>` : `
+      <table>
+        <thead><tr><th>Client / target</th><th>Stage</th><th>Owner</th><th>Next step</th><th>By when</th><th>Build partner</th><th></th><th></th></tr></thead>
+        <tbody>
+          ${sorted.map(r => `
+            <tr onclick="event.stopPropagation()" style="cursor:default;">
+              <td><strong>${escapeHtml(r.name)}</strong>${r.linkId ? `<div class="desc"><a onclick="openPipelineLink('${r.id}')">open record →</a></div>` : ""}</td>
+              <td><select onchange="updPipe('${r.id}','stage',this.value)" style="padding:4px 6px;border:1px solid var(--line);border-radius:6px;">${PIPELINE_STAGES.map(st => `<option ${st===r.stage?"selected":""}>${st}</option>`).join("")}</select></td>
+              <td><input value="${escapeAttr(r.owner||"")}" placeholder="David / Gio" onchange="updPipe('${r.id}','owner',this.value)" style="width:90px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;"></td>
+              <td><input value="${escapeAttr(r.nextStep||"")}" placeholder="Next step…" onchange="updPipe('${r.id}','nextStep',this.value)" style="width:200px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;"></td>
+              <td><input type="date" value="${escapeAttr(r.nextDate||"")}" onchange="updPipe('${r.id}','nextDate',this.value)" style="padding:4px 6px;border:1px solid ${r.nextDate && r.nextDate < today ? "var(--bad)" : "var(--line)"};border-radius:6px;"></td>
+              <td><input value="${escapeAttr(r.buildPartner||"")}" placeholder="— if any" onchange="updPipe('${r.id}','buildPartner',this.value)" style="width:110px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;"></td>
+              <td style="font-size:11px;color:var(--muted);">${r.updatedAt ? "upd " + r.updatedAt.slice(5, 10) : ""}</td>
+              <td><button class="btn small" onclick="delPipe('${r.id}')">×</button></td>
+            </tr>`).join("")}
+        </tbody>
+      </table>`}
+    </div>
+    <div class="card">
+      <h2>How this is meant to run</h2>
+      <p style="color:var(--muted);font-size:13px;margin:0;">Lead → free Quick Scan → paid diagnosis → proposal → build → ongoing partnership. The only free step is the scan. Each record names an owner and the next dated step, so nothing sits without a move. Build-partner column tracks who executes when an opportunity is sized beyond "simple."</p>
+    </div>
+  `;
+}
+function addPipelineRecord(name, stage, linkKind, linkId) {
+  state.pipeline.push({
+    id: "pl-" + Date.now(),
+    name: name || "New lead",
+    stage: stage || "Lead",
+    owner: "", nextStep: "", nextDate: "", buildPartner: "",
+    linkKind: linkKind || null, linkId: linkId || null,
+    updatedAt: new Date().toISOString(),
+  });
+  save();
+  if (currentTab === "pipeline") render();
+}
+function updPipe(id, field, val) {
+  const r = state.pipeline.find(x => x.id === id);
+  if (!r) return;
+  r[field] = val;
+  r.updatedAt = new Date().toISOString();
+  save();
+  if (field === "stage" || field === "nextDate") render();
+}
+function delPipe(id) {
+  if (!confirm("Remove this record from the pipeline?")) return;
+  state.pipeline = state.pipeline.filter(r => r.id !== id);
+  save(); render();
+}
+function openPipelineLink(id) {
+  const r = state.pipeline.find(x => x.id === id);
+  if (!r || !r.linkId) return;
+  if (r.linkKind === "portco") { currentTab = "portfolio"; currentPortcoId = r.linkId; }
+  else { currentTab = "diligence"; currentDiligenceId = r.linkId; }
+  render();
 }
 
 /* ---------- SETTINGS MODAL ---------- */
