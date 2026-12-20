@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PortCo AI Roadmap — Prototype</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <style>
   :root {
     --indigo: #4f46e5;
@@ -200,7 +201,7 @@
 <div id="app">
   <aside>
     <div class="brand">
-      <div class="logo"><div class="dot"></div><div><div class="name">PortCo AI Roadmap</div><div class="sub">Prototype · v0.6</div></div></div>
+      <div class="logo"><div class="dot"></div><div><div class="name">PortCo AI Roadmap</div><div class="sub">Prototype · v0.7</div></div></div>
     </div>
     <nav>
       <div class="section-label">Intake</div>
@@ -380,6 +381,147 @@ const STORAGE_KEY = "portco-ai-roadmap-v4";
 const API_KEY_STORAGE = "portco-anthropic-key";
 const MODEL_STORAGE = "portco-anthropic-model";
 
+/* ---------- TEAM SYNC (Supabase) ---------- */
+const SUPA_URL = "https://mhvvfjcgyhoiqehfxknm.supabase.co";
+const SUPA_KEY = "sb_publishable_1kcI6wlrL2qhmtX6xle6Uw_UCik7eVM";
+const FN_URL = SUPA_URL + "/functions/v1/rs-ai";
+let supa = null;
+const cloud = { user: null, workspaceId: null, workspaceName: "", lastUpdatedAt: null, syncTimer: null, status: "off", lastSyncedAt: null };
+
+function initSupabase() {
+  if (!supa && window.supabase) supa = window.supabase.createClient(SUPA_URL, SUPA_KEY);
+  return supa;
+}
+async function cloudInit() {
+  if (!initSupabase()) return;
+  const { data } = await supa.auth.getSession();
+  if (data && data.session) {
+    cloud.user = data.session.user;
+    await cloudConnectWorkspace();
+  }
+  renderAIStatus();
+}
+async function cloudConnectWorkspace() {
+  const { data: ws } = await supa.from("rs_workspaces").select("id,name").order("created_at").limit(1);
+  if (ws && ws.length) {
+    cloud.workspaceId = ws[0].id;
+    cloud.workspaceName = ws[0].name;
+    await cloudPull();
+  } else {
+    cloud.workspaceId = null;
+  }
+}
+async function cloudPull() {
+  const { data, error } = await supa.from("rs_workspace_state").select("data,updated_at").eq("workspace_id", cloud.workspaceId).single();
+  if (error || !data) { cloud.status = "error"; renderAIStatus(); return; }
+  cloud.lastUpdatedAt = data.updated_at;
+  if (data.data && data.data.firm) {
+    applyCloudState(data.data);
+    cloud.status = "on"; cloud.lastSyncedAt = new Date();
+    render();
+  } else {
+    await cloudPush(); // empty cloud workspace: seed it with local state
+  }
+}
+function applyCloudState(d) {
+  state.firm = d.firm || state.firm;
+  state.portcos = d.portcos || [];
+  state.diligence = d.diligence || [];
+  state.pipeline = d.pipeline || [];
+  state.portcos.forEach(migrateCompany);
+  state.diligence.forEach(migrateCompany);
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e){}
+}
+async function cloudPush() {
+  if (!cloud.workspaceId || !cloud.user) return;
+  const payload = { firm: state.firm, portcos: state.portcos, diligence: state.diligence, pipeline: state.pipeline };
+  let q = supa.from("rs_workspace_state")
+    .update({ data: payload, updated_at: new Date().toISOString(), updated_by: cloud.user.id })
+    .eq("workspace_id", cloud.workspaceId);
+  if (cloud.lastUpdatedAt) q = q.eq("updated_at", cloud.lastUpdatedAt);
+  const { data, error } = await q.select("updated_at");
+  if (error) { cloud.status = "error"; renderAIStatus(); return; }
+  if (!data || data.length === 0) {
+    // Someone else wrote since our last sync — do not overwrite. Pull theirs.
+    cloud.status = "conflict";
+    const { data: fresh } = await supa.from("rs_workspace_state").select("data,updated_at").eq("workspace_id", cloud.workspaceId).single();
+    if (fresh) {
+      cloud.lastUpdatedAt = fresh.updated_at;
+      alert("Sync conflict: the shared workspace was updated elsewhere (probably your partner). Your last change was NOT saved to the cloud — the shared version has been loaded. Redo your change if needed.");
+      if (fresh.data && fresh.data.firm) applyCloudState(fresh.data);
+      cloud.status = "on";
+      render();
+    }
+    return;
+  }
+  cloud.lastUpdatedAt = data[0].updated_at;
+  cloud.status = "on"; cloud.lastSyncedAt = new Date();
+  renderAIStatus();
+}
+function cloudQueuePush() {
+  if (!cloud.workspaceId) return;
+  clearTimeout(cloud.syncTimer);
+  cloud.syncTimer = setTimeout(() => { cloudPush(); }, 1500);
+}
+async function sendOtp() {
+  initSupabase();
+  const email = document.getElementById("ts-email").value.trim();
+  if (!email) return;
+  const el = document.getElementById("ts-status");
+  el.textContent = "Sending code…";
+  const { error } = await supa.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+  el.textContent = error ? ("Failed: " + error.message) : "Code sent — check your email, then enter the 6-digit code below.";
+  const codeRow = document.getElementById("ts-code-row");
+  if (codeRow) codeRow.style.display = "";
+}
+async function verifyOtpCode() {
+  const email = document.getElementById("ts-email").value.trim();
+  const token = document.getElementById("ts-code").value.trim();
+  const el = document.getElementById("ts-status");
+  el.textContent = "Verifying…";
+  const { data, error } = await supa.auth.verifyOtp({ email, token, type: "email" });
+  if (error) { el.textContent = "Failed: " + error.message; return; }
+  cloud.user = data.user;
+  await cloudConnectWorkspace();
+  renderAIStatus();
+  openSettings();
+}
+async function createWorkspace() {
+  const name = (document.getElementById("ts-wsname") || {}).value || "";
+  const { data, error } = await supa.rpc("rs_create_workspace", { wname: name });
+  if (error) { alert("Could not create workspace: " + error.message); return; }
+  cloud.workspaceId = data;
+  cloud.workspaceName = name || "Our consultancy";
+  await cloudPush();
+  openSettings();
+}
+async function addTeammate() {
+  const email = document.getElementById("ts-invite").value.trim();
+  if (!email) return;
+  const { data, error } = await supa.rpc("rs_add_member", { w: cloud.workspaceId, member_email: email });
+  alert(error ? ("Failed: " + error.message) : data);
+  openSettings();
+}
+async function signOutCloud() {
+  await supa.auth.signOut();
+  cloud.user = null; cloud.workspaceId = null; cloud.status = "off"; cloud.lastUpdatedAt = null;
+  renderAIStatus();
+  openSettings();
+}
+async function fnCall(body) {
+  const { data: sess } = await supa.auth.getSession();
+  const token = sess && sess.session ? sess.session.access_token : null;
+  if (!token) throw new Error("Not signed in");
+  const resp = await fetch(FN_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json", "Authorization": "Bearer " + token, "apikey": SUPA_KEY },
+    body: JSON.stringify(body),
+  });
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+  return data;
+}
+
 const state = load() || JSON.parse(JSON.stringify(SAMPLE));
 if (!state.diligence) state.diligence = JSON.parse(JSON.stringify(SAMPLE.diligence));
 
@@ -416,7 +558,7 @@ let currentDiligenceId = null;
 let editingOppId = null;
 let editingDilOppId = null;
 
-function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e){} }
+function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e){} cloudQueuePush(); }
 function load() {
   try { const s = localStorage.getItem(STORAGE_KEY); return s ? JSON.parse(s) : null; } catch(e){ return null; }
 }
@@ -561,11 +703,18 @@ function render() {
 }
 
 function renderAIStatus() {
-  const key = localStorage.getItem(API_KEY_STORAGE);
   const el = document.getElementById("ai-status-indicator");
-  el.innerHTML = key
-    ? '<span class="dot-live"></span> Live AI on'
-    : '<span class="dot-mock"></span> Sample mode';
+  if (!el) return;
+  if (cloud.user && cloud.workspaceId) {
+    const t = cloud.lastSyncedAt ? cloud.lastSyncedAt.toTimeString().slice(0, 5) : "";
+    el.innerHTML = `<span class="dot-live"></span> Team sync${t ? " · " + t : ""}`;
+  } else if (cloud.user) {
+    el.innerHTML = '<span class="dot-mock"></span> Signed in, no workspace';
+  } else if (localStorage.getItem(API_KEY_STORAGE)) {
+    el.innerHTML = '<span class="dot-live"></span> Live AI (personal key)';
+  } else {
+    el.innerHTML = '<span class="dot-mock"></span> Local · sample AI';
+  }
 }
 
 /* ---------- FIRM TAB ---------- */
@@ -1053,10 +1202,18 @@ function addOpportunity(pid) {
 }
 
 /* ---------- CLAUDE API ---------- */
+function aiAvailable() {
+  return !!(cloud.user && cloud.workspaceId) || !!localStorage.getItem(API_KEY_STORAGE);
+}
 async function callClaude(system, user) {
-  const key = localStorage.getItem(API_KEY_STORAGE);
   const model = localStorage.getItem(MODEL_STORAGE) || "claude-haiku-4-5-20251001";
-  if (!key) throw new Error("No API key");
+  // Preferred path: team AI proxy (server-side key, no key in browser)
+  if (cloud.user && cloud.workspaceId) {
+    const data = await fnCall({ action: "generate", system, user, model });
+    return data.text;
+  }
+  const key = localStorage.getItem(API_KEY_STORAGE);
+  if (!key) throw new Error("No AI available — sign in to Team sync (Settings) or add a personal API key.");
   const resp = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -1066,7 +1223,7 @@ async function callClaude(system, user) {
       "anthropic-dangerous-direct-browser-access": "true"
     },
     body: JSON.stringify({
-      model, max_tokens: 1024, system,
+      model, max_tokens: 4096, system,
       messages: [{ role: "user", content: user }]
     })
   });
@@ -1142,7 +1299,7 @@ async function suggestAI(pid) {
   btn.innerHTML = '<span class="spinner"></span>Analyzing…';
   btn.disabled = true;
   try {
-    if (localStorage.getItem(API_KEY_STORAGE)) {
+    if (aiAvailable()) {
       const opp = await generateOpportunityWithClaude(p, false);
       p.opportunities.push({ ...opp, id: "ai-" + Date.now() });
       save();
@@ -1668,7 +1825,7 @@ async function suggestAIDiligence(tid) {
   btn.innerHTML = '<span class="spinner"></span>Analyzing…';
   btn.disabled = true;
   try {
-    if (localStorage.getItem(API_KEY_STORAGE)) {
+    if (aiAvailable()) {
       const opp = await generateOpportunityWithClaude({ ...t, aiMaturity: "" }, true);
       t.opportunities.push({ ...opp, id: "ai-" + Date.now() });
       save();
@@ -1846,18 +2003,22 @@ function drawScorecardImpact() {
 
 /* ---------- QUICK SCAN ---------- */
 function renderScan() {
-  const hasKey = !!localStorage.getItem(API_KEY_STORAGE);
+  const hasKey = aiAvailable();
   return `
     <div class="page-header">
       <div class="title"><h1>Quick Scan</h1><div class="breadcrumb">Paste public material about a company — website copy, a teaser, job postings, reviews. The scan pre-fills a profile, a first opportunity list, and questions for management. Everything it produces is tagged <strong>assumed</strong> until confirmed.</div></div>
     </div>
 
-    ${hasKey ? "" : `<div class="card" style="border-color:var(--warn);"><h2 style="color:var(--warn);">Live AI required</h2><p style="color:var(--muted);margin:0;">The scan runs on Claude. Add your API key in ⚙︎ Settings (bottom left) to enable it.</p></div>`}
+    ${hasKey ? "" : `<div class="card" style="border-color:var(--warn);"><h2 style="color:var(--warn);">Live AI required</h2><p style="color:var(--muted);margin:0;">The scan runs on Claude. Sign in to Team sync in ⚙︎ Settings (preferred) or add a personal API key.</p></div>`}
 
     <div class="card">
       <div class="field">
+        <label>Company website URL ${cloud.user && cloud.workspaceId ? "(fetched server-side)" : "(sign in to Team sync to enable URL fetching — or paste text below)"}</label>
+        <input id="scan-url" placeholder="https://example.com" ${cloud.user && cloud.workspaceId ? "" : "disabled"}>
+      </div>
+      <div class="field">
         <label>Public material</label>
-        <textarea id="scan-input" rows="12" placeholder="Paste anything public: the company's About and product pages, a CIM teaser, job postings, Glassdoor or customer reviews, press coverage. More material = better scan."></textarea>
+        <textarea id="scan-input" rows="10" placeholder="Paste anything public: the company's About and product pages, a CIM teaser, job postings, Glassdoor or customer reviews, press coverage. A URL above plus pasted extras = best scan."></textarea>
       </div>
       <div class="grid-2">
         <div class="field">
@@ -1879,22 +2040,28 @@ function renderScan() {
 
     <div class="card">
       <h2>What the scan does — and doesn't</h2>
-      <p style="color:var(--muted);font-size:13px;margin:0;">It reads only what you paste. It produces a profile, 3–5 candidate opportunities with conservative ranges, a constraint hypothesis, and 5–8 questions for management — every figure tagged assumed. It does not browse the web (URL fetching is a planned follow-up), and nothing it produces should reach a client until the questions for management have converted key assumptions into stated or measured facts.</p>
+      <p style="color:var(--muted);font-size:13px;margin:0;">It reads the URL you give (fetched server-side when signed in to Team sync) plus anything you paste. It produces a profile, 3–5 candidate opportunities with conservative ranges, a constraint hypothesis, hold-off candidates, and 5–8 questions for management — every figure tagged assumed. Nothing it produces should reach a client until those questions have converted key assumptions into stated or measured facts.</p>
     </div>
   `;
 }
 
 async function runScan() {
-  const input = document.getElementById("scan-input").value.trim();
+  let input = document.getElementById("scan-input").value.trim();
+  const url = (document.getElementById("scan-url") || { value: "" }).value.trim();
   const dest = document.getElementById("scan-dest").value;
   const nameHint = document.getElementById("scan-name").value.trim();
   const statusEl = document.getElementById("scan-status");
   const btn = document.getElementById("scan-btn");
-  if (input.length < 200) { statusEl.textContent = "Paste more material — at least a few paragraphs."; return; }
+  if (!url && input.length < 200) { statusEl.textContent = "Give a URL or paste more material — at least a few paragraphs."; return; }
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>Scanning…';
-  statusEl.textContent = "Reading material and drafting profile…";
   try {
+    if (url) {
+      statusEl.textContent = "Fetching " + url + "…";
+      const fetched = await fnCall({ action: "fetch_url", url });
+      input = "--- WEBSITE CONTENT (" + url + ") ---\n" + fetched.text + "\n\n" + input;
+    }
+    statusEl.textContent = "Reading material and drafting profile…";
     const system = `You are an experienced operator and AI-transformation advisor doing a FIRST-PASS scan of a company from public material only. You are rigorous about evidence: everything you produce is an unvalidated hypothesis. Figures must be conservative, ranges wide, and when the material doesn't support a number, omit it (use 0) rather than invent one. If the company appears pre-revenue or very early, set stage accordingly and set all dollar figures to 0.
 
 Output strict JSON, no prose, no fences:
@@ -2057,16 +2224,44 @@ function openSettings() {
     <div class="modal-backdrop" onclick="if(event.target===this)closeSettings()">
       <div class="modal">
         <h2>Settings</h2>
-        <div class="subtitle">Wire up live Claude-generated opportunities. Your API key stays in this browser only — no server, no tracking.</div>
+        <div class="subtitle">Team sync shares one workspace between you and your partners — AI runs server-side, no key in the browser.</div>
+
+        <div style="border:1px solid var(--indigo-border);border-radius:8px;padding:14px;margin-bottom:16px;background:var(--indigo-light);">
+          <div style="font-weight:700;color:var(--indigo-dark);margin-bottom:8px;">Team sync</div>
+          ${cloud.user ? `
+            <div style="font-size:13px;margin-bottom:8px;">Signed in as <strong>${escapeHtml(cloud.user.email || "")}</strong></div>
+            ${cloud.workspaceId ? `
+              <div style="font-size:13px;margin-bottom:10px;">Workspace: <strong>${escapeHtml(cloud.workspaceName || "shared workspace")}</strong> · <span style="color:var(--good);">syncing</span></div>
+              <div class="field" style="margin-bottom:8px;"><label>Add a teammate (they must have signed in once first)</label>
+                <div style="display:flex;gap:8px;"><input id="ts-invite" placeholder="partner@email.com" style="flex:1;"><button class="btn small" onclick="addTeammate()">Add</button></div>
+              </div>
+              <button class="btn small" onclick="cloudPull().then(()=>openSettings())">Pull latest now</button>
+              <button class="btn small" onclick="cloudPush().then(()=>openSettings())">Push now</button>
+            ` : `
+              <div style="font-size:13px;margin-bottom:8px;">No shared workspace yet.</div>
+              <div class="field" style="margin-bottom:8px;"><label>Workspace name</label><input id="ts-wsname" placeholder="Our consultancy"></div>
+              <button class="btn small primary" onclick="createWorkspace()">Create workspace (uploads current local data)</button>
+            `}
+            <button class="btn small danger" onclick="signOutCloud()" style="margin-top:8px;">Sign out</button>
+          ` : `
+            <div class="field" style="margin-bottom:8px;"><label>Your email</label><input id="ts-email" type="email" placeholder="you@email.com"></div>
+            <button class="btn small primary" onclick="sendOtp()">Send sign-in code</button>
+            <div id="ts-code-row" style="display:none;margin-top:10px;">
+              <div class="field" style="margin-bottom:8px;"><label>6-digit code from the email</label><input id="ts-code" inputmode="numeric" placeholder="123456"></div>
+              <button class="btn small primary" onclick="verifyOtpCode()">Verify & sign in</button>
+            </div>
+            <div id="ts-status" style="font-size:12px;color:var(--muted);margin-top:8px;"></div>
+          `}
+        </div>
 
         <div class="status ${isOn ? "on" : "off"}">
-          ${isOn ? "Live AI generation is ON — the ✨ Suggest with AI button calls Claude." : "No API key set — the ✨ Suggest with AI button uses sample suggestions."}
+          ${isOn ? "Personal API key set — used as fallback when not signed in to Team sync." : "No personal API key — without Team sync, the ✨ Suggest with AI button uses sample suggestions."}
         </div>
 
         <div class="field">
-          <label>Anthropic API key</label>
+          <label>Personal Anthropic API key (fallback, stays in this browser)</label>
           <input id="setting-key" type="password" placeholder="sk-ant-…" value="${escapeAttr(key)}">
-          <div style="font-size:11px;color:var(--muted);margin-top:4px;">Get one at console.anthropic.com. This is a prototype — in production the key would live on a backend.</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px;">Only needed when working signed-out. Team sync's server-side key is preferred.</div>
         </div>
 
         <div class="field">
@@ -2112,6 +2307,7 @@ function bindEvents() {}
 
 /* ---------- BOOT ---------- */
 render();
+cloudInit();
 </script>
 </body>
 </html>
