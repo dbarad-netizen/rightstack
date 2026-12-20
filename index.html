@@ -394,12 +394,41 @@ function initSupabase() {
 }
 async function cloudInit() {
   if (!initSupabase()) return;
+  // If a failed magic link landed us here with an error hash, explain and clean up.
+  if (location.hash && location.hash.includes("error_description")) {
+    const m = decodeURIComponent(location.hash).match(/error_description=([^&]+)/);
+    alert("Sign-in link problem: " + (m ? m[1].replace(/\+/g, " ") : "unknown") + "\n\nTry password sign-in in \u2699\ufe0e Settings instead.");
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  // Catches both: a magic link landing on this page, and code/password sign-ins.
+  supa.auth.onAuthStateChange(async (event, session) => {
+    if (event === "SIGNED_IN" && session && !cloud.user) {
+      cloud.user = session.user;
+      await cloudConnectWorkspace();
+      renderAIStatus(); render();
+    }
+    if (event === "SIGNED_OUT") { cloud.user = null; cloud.workspaceId = null; cloud.status = "off"; renderAIStatus(); }
+  });
   const { data } = await supa.auth.getSession();
-  if (data && data.session) {
+  if (data && data.session && !cloud.user) {
     cloud.user = data.session.user;
     await cloudConnectWorkspace();
   }
   renderAIStatus();
+}
+async function signInPassword() {
+  initSupabase();
+  const email = document.getElementById("ts-email").value.trim();
+  const pw = document.getElementById("ts-pass").value;
+  const el = document.getElementById("ts-status");
+  if (!email || !pw) { el.textContent = "Enter email and password."; return; }
+  el.textContent = "Signing in…";
+  const { data, error } = await supa.auth.signInWithPassword({ email, password: pw });
+  if (error) { el.textContent = "Failed: " + error.message; return; }
+  cloud.user = data.user;
+  await cloudConnectWorkspace();
+  renderAIStatus();
+  openSettings();
 }
 async function cloudConnectWorkspace() {
   const { data: ws } = await supa.from("rs_workspaces").select("id,name").order("created_at").limit(1);
@@ -469,8 +498,8 @@ async function sendOtp() {
   if (!email) return;
   const el = document.getElementById("ts-status");
   el.textContent = "Sending code…";
-  const { error } = await supa.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
-  el.textContent = error ? ("Failed: " + error.message) : "Code sent — check your email, then enter the 6-digit code below.";
+  const { error } = await supa.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: location.origin + location.pathname } });
+  el.textContent = error ? ("Failed: " + error.message) : "Email sent. Click the link in it (it opens this app signed in) — or, if the email shows a 6-digit code, enter it below.";
   const codeRow = document.getElementById("ts-code-row");
   if (codeRow) codeRow.style.display = "";
 }
@@ -2245,10 +2274,16 @@ function openSettings() {
             <button class="btn small danger" onclick="signOutCloud()" style="margin-top:8px;">Sign out</button>
           ` : `
             <div class="field" style="margin-bottom:8px;"><label>Your email</label><input id="ts-email" type="email" placeholder="you@email.com"></div>
-            <button class="btn small primary" onclick="sendOtp()">Send sign-in code</button>
-            <div id="ts-code-row" style="display:none;margin-top:10px;">
-              <div class="field" style="margin-bottom:8px;"><label>6-digit code from the email</label><input id="ts-code" inputmode="numeric" placeholder="123456"></div>
-              <button class="btn small primary" onclick="verifyOtpCode()">Verify & sign in</button>
+            <div class="field" style="margin-bottom:8px;"><label>Password</label><input id="ts-pass" type="password" placeholder="••••••••"></div>
+            <button class="btn small primary" onclick="signInPassword()">Sign in</button>
+            <div style="font-size:11px;color:var(--muted);margin:6px 0 10px 0;">Accounts are created by the workspace owner in the Supabase dashboard (Authentication → Users → Add user).</div>
+            <div style="border-top:1px solid var(--indigo-border);padding-top:10px;">
+              <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Or sign in by email instead:</div>
+              <button class="btn small" onclick="sendOtp()">Send sign-in email</button>
+              <div id="ts-code-row" style="display:none;margin-top:10px;">
+                <div class="field" style="margin-bottom:8px;"><label>6-digit code (if your email shows one)</label><input id="ts-code" inputmode="numeric" placeholder="123456"></div>
+                <button class="btn small" onclick="verifyOtpCode()">Verify & sign in</button>
+              </div>
             </div>
             <div id="ts-status" style="font-size:12px;color:var(--muted);margin-top:8px;"></div>
           `}
